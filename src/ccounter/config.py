@@ -187,6 +187,11 @@ CAM_PSWD = os.getenv("CAM_PSWD", "")
 HA_URL = os.getenv("HA_URL", "").rstrip("/")
 HA_TOKEN = os.getenv("HA_TOKEN", "")
 
+# Kamerans standardläge, inställt för hand. camera_guard.py återställer hit när
+# bilden blivit suddig. Ändras zoomen måste LINES flyttas också.
+CAM_DEFAULT_ZOOM = int(os.getenv("CAM_DEFAULT_ZOOM", "14"))
+CAM_DEFAULT_FOCUS = int(os.getenv("CAM_DEFAULT_FOCUS", "385"))
+
 # Vägytan runt main_count_line (där fordon faktiskt räknas) - det är den
 # skärpan som spelar roll, inte hela bilden. Räknas ut automatiskt från
 # LINES med marginal, men går att hårdkoda via FOCUS_REGION i .env
