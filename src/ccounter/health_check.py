@@ -112,10 +112,11 @@ def evenly_spaced(items: list, n: int) -> list:
     return [items[int(i * step)] for i in range(n)]
 
 
-def send_notification(message: str) -> None:
+def send_notification(message: str) -> bool:
+    """Returnerar True om notisen togs emot av Home Assistant."""
     if not HA_URL or not HA_TOKEN:
         log("  Kunde inte skicka notis: HA_URL/HA_TOKEN saknas i .env")
-        return
+        return False
     try:
         req = urllib.request.Request(
             f"{HA_URL}/api/services/notify/send_message",
@@ -125,8 +126,10 @@ def send_notification(message: str) -> None:
         with urllib.request.urlopen(req, timeout=10) as resp:
             resp.read()
         log("  Notis skickad via notify.pixel_9.")
+        return True
     except Exception as exc:
         log(f"  Kunde inte skicka notis: {exc}")
+        return False
 
 
 def run_window(now: datetime, dry_run: bool) -> None:

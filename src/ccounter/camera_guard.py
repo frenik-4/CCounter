@@ -75,27 +75,37 @@ def save_state(state: dict) -> None:
         json.dump(state, f, indent=2)
 
 
-def _command(token: str, cmd: str, param: dict) -> None:
+def _command(token: str, cmd: str, param: dict) -> bool:
     result = _post(cmd, [{"cmd": cmd, "action": 0, "param": param}], token)
     if result[0].get("code") != 0:
         log(f"  Kameran nekade {cmd}: {result[0].get('error')}")
+        return False
+    return True
 
 
-def restore(token: str) -> None:
-    _command(token, "SetAutoFocus", {"AutoFocus": {"channel": 0, "disable": 1}})
-    if not set_isp(token, DEFAULT_ISP):
-        log("  Kunde inte återställa bildinställningarna.")
+def restore(token: str) -> bool:
+    """Returnerar True bara om kameran godtog allt och läser tillbaka standardläget."""
+    accepted = [
+        _command(token, "SetAutoFocus", {"AutoFocus": {"channel": 0, "disable": 1}}),
+        set_isp(token, DEFAULT_ISP),
+    ]
     if get_zoom_focus(token)["zoom"]["pos"] != CAM_DEFAULT_ZOOM:
-        _command(
-            token,
-            "StartZoomFocus",
-            {"ZoomFocus": {"channel": 0, "op": "ZoomPos", "pos": CAM_DEFAULT_ZOOM}},
+        accepted.append(
+            _command(
+                token,
+                "StartZoomFocus",
+                {"ZoomFocus": {"channel": 0, "op": "ZoomPos", "pos": CAM_DEFAULT_ZOOM}},
+            )
         )
         time.sleep(8)
-    set_focus_pos(token, CAM_DEFAULT_FOCUS - FOCUS_APPROACH)
+    accepted.append(set_focus_pos(token, CAM_DEFAULT_FOCUS - FOCUS_APPROACH))
     time.sleep(3)
-    set_focus_pos(token, CAM_DEFAULT_FOCUS)
+    accepted.append(set_focus_pos(token, CAM_DEFAULT_FOCUS))
     time.sleep(4)
+
+    current = get_zoom_focus(token)
+    position = (current["zoom"]["pos"], current["focus"]["pos"])
+    return all(accepted) and position == (CAM_DEFAULT_ZOOM, CAM_DEFAULT_FOCUS)
 
 
 def check(token: str, now: datetime, dry_run: bool) -> None:
@@ -115,23 +125,33 @@ def check(token: str, now: datetime, dry_run: bool) -> None:
         return
 
     if action == "zoom_changed" and state.get("notified_zoom") != zoom:
-        send_notification(
+        # Kom notisen inte fram sparas inget, så att nästa körning försöker igen.
+        if send_notification(
             f"Trafikkamerans zoom är {zoom} i stället för {CAM_DEFAULT_ZOOM}. "
             "Bilden är skarp så den är orörd, men räknelinjerna kan ligga fel."
-        )
-        state["notified_zoom"] = zoom
+        ):
+            state["notified_zoom"] = zoom
     elif action == "ok":
         state.pop("notified_zoom", None)
+        state.pop("notified_failure", None)
     elif action == "restore":
-        restore(token)
+        restored = restore(token)
         after = measure_sharpness(token, FOCUS_REGION)
-        state["last_restore"] = now.isoformat(timespec="seconds")
-        log(f"  Återställde till standard: skärpa {sharpness:.0f} -> {after:.0f}")
-        outcome = "nu skarp" if after >= BLUR_THRESHOLD else "fortfarande suddig"
-        send_notification(
-            f"Trafikkameran var suddig (zoom {zoom}, fokus {focus}). "
-            f"Återställde standardläget, bilden är {outcome}."
-        )
+        log(f"  Återställning {'klar' if restored else 'MISSLYCKADES'}: skärpa {sharpness:.0f} -> {after:.0f}")
+        if restored:
+            state["last_restore"] = now.isoformat(timespec="seconds")
+            state.pop("notified_failure", None)
+            outcome = "nu skarp" if after >= BLUR_THRESHOLD else "fortfarande suddig"
+            send_notification(
+                f"Trafikkameran var suddig (zoom {zoom}, fokus {focus}). "
+                f"Återställde standardläget, bilden är {outcome}."
+            )
+        elif not state.get("notified_failure"):
+            # Ingen spärr vid misslyckande: nästa körning försöker igen.
+            if send_notification(
+                f"Trafikkameran är suddig och kunde inte återställas (zoom {zoom}, fokus {focus})."
+            ):
+                state["notified_failure"] = True
 
     save_state(state)
 
